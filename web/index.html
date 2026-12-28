@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PC Pulse - Hardware Profiler</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#" aria-label="PC Pulse home">
+      <img src="assets/logo.svg" alt="">
+      <span>PC <b>Pulse</b></span>
+    </a>
+    <nav aria-label="Primary">
+      <button class="nav-item active" data-view="overview"><span>◫</span> Overview</button>
+      <button class="nav-item" data-view="leaderboard"><img src="assets/trophy.svg" alt=""> Leaderboard</button>
+    </nav>
+    <div class="status-card">
+      <div class="status-dot"></div>
+      <div><small>System status</small><strong id="systemStatus">Connecting...</strong></div>
+    </div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">HARDWARE LAB</p>
+        <h1>PC Health <span>Dashboard</span></h1>
+      </div>
+      <div class="actions">
+        <label for="profileSelect">PC type</label>
+        <select id="profileSelect">
+          <option value="balanced">Balanced</option>
+          <option value="gaming">Gaming</option>
+          <option value="creator">Creator</option>
+          <option value="office_student">Office / Student</option>
+        </select>
+        <button id="rescanBtn" class="primary"><span class="refresh">↻</span> Rescan PC</button>
+      </div>
+    </header>
+
+    <section id="overviewView">
+      <div class="hero-grid">
+        <article class="panel fit-card">
+          <div class="panel-heading"><div><p>Overall fit</p><h2 id="fitTitle">Balanced profile</h2></div><span class="badge" id="fitBadge">Ready</span></div>
+          <div class="fit-content">
+            <div class="donut" id="fitDonut"><div><strong id="overallScore">—</strong><small>/ 100</small></div></div>
+            <div class="fit-copy"><span id="fitLabel">Waiting for scan</span><p id="fitDescription">Run a scan to measure your PC.</p></div>
+          </div>
+        </article>
+
+        <article class="panel component-card">
+          <div class="panel-heading"><div><p>Components</p><h2>Score breakdown</h2></div></div>
+          <canvas id="componentChart" height="150" aria-label="Component score bar chart"></canvas>
+          <div id="componentBars" class="component-bars"></div>
+        </article>
+      </div>
+
+      <section class="section-heading">
+        <div><p>PERFORMANCE CHECK</p><h2>Bottleneck report</h2></div>
+      </section>
+      <div id="bottleneckGrid" class="bottleneck-grid">
+        <article class="bottleneck-empty"><img src="assets/warning.svg" alt=""><p>Scan your PC to find mismatches</p></article>
+      </div>
+
+      <section class="section-heading">
+        <div><p>SMART RECOMMENDATIONS</p><h2>Upgrade path</h2></div>
+        <span class="currency">Prices in NPR · prototype</span>
+      </section>
+      <div id="upgradeGrid" class="upgrade-grid"></div>
+    </section>
+
+    <section id="leaderboardView" class="hidden">
+      <article class="panel leaderboard-panel">
+        <div class="panel-heading"><div><p>MULTI-PC RANKING</p><h2>Leaderboard</h2></div><span class="badge" id="leaderboardCount">0 PCs</span></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Rank</th><th>PC</th><th>CPU</th><th>GPU</th><th>Memory</th><th>Storage</th><th>Score</th><th>History</th></tr></thead>
+            <tbody id="leaderboardBody"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <aside id="historyDrawer" class="drawer" aria-hidden="true">
+    <header><div><p>SCAN HISTORY</p><h2>Upgrade diff</h2></div><button id="closeDrawer" aria-label="Close">×</button></header>
+    <div id="historyContent"></div>
+  </aside>
+
+  <div id="toast" role="status"></div>
+  <script src="vendor/chart.umd.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
