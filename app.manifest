@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="HardwareProfiler.PCHardwareProfiler" type="win32"/>
+  <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="SAD.PCHardwareProfiler" type="win32"/>
   <description>Windows PC Hardware Profiler</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
@@ -9,13 +9,4 @@
       </requestedPrivileges>
     </security>
   </trustInfo>
-  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
-    <application>
-      <supportedOS Id="{e2011457-1546-43c5-a5fe-008deee3d3f0}"/>
-      <supportedOS Id="{35138b9a-5d96-4fbd-8e2d-aaba9b1d7b7f}"/>
-      <supportedOS Id="{4f476546-937c-4bc9-94c9-1fc6f9c6e4e5}"/>
-      <supportedOS Id="{1f1d5bc8-2c5c-4b44-8f3f-5e2aee11a8ef}"/>
-      <supportedOS Id="{8e0f7a12-b418-4e77-8f0f-0bf1a2dc2a6d}"/>
-    </application>
-  </compatibility>
 </assembly>

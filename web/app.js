@@ -1,137 +1,131 @@
-const API = "";
-let chartInstance = null;
-let currentPayload = null;
-let currentProfile = "balanced";
+"use strict";
 
 const $ = (selector) => document.querySelector(selector);
-const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({
-  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"
-}[c]));
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;"
+}[character]));
 
-function toast(message) {
-  const node = $("#toast");
-  node.textContent = message;
-  node.classList.add("show");
-  setTimeout(() => node.classList.remove("show"), 2400);
+let componentChart = null;
+let selectedProfile = "Gaming";
+
+function showToast(message) {
+  const toast = $("#toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+  window.setTimeout(() => toast.classList.remove("show"), 2400);
 }
 
 async function api(path, options) {
-  const response = await fetch(API + path, options);
-  if (!response.ok) throw new Error((await response.json().catch(() => ({error:"Request failed"}))).error);
-  return response.json();
+  const response = await fetch(path, options);
+  const body = await response.json().catch(() => ({ error: "Invalid server response" }));
+  if (!response.ok) throw new Error(body.error || "Request failed");
+  return body;
 }
 
-async function checkHealth() {
-  try {
-    const health = await api("/api/health");
-    $("#systemStatus").textContent = health.admin ? "Admin active" : "Limited access";
-    document.querySelector(".status-dot").style.background = health.admin ? "#4ac3a3" : "#ef9c54";
-  } catch {
-    $("#systemStatus").textContent = "Server offline";
-  }
-}
-
-function animateNumber(node, target) {
+function animateScore(target) {
+  const node = $("#mainScore");
   const from = Number(node.dataset.value || 0);
-  const start = performance.now();
+  const started = performance.now();
   const duration = 700;
   node.dataset.value = target;
-  function tick(now) {
-    const progress = Math.min((now - start) / duration, 1);
-    const value = Math.round(from + (target - from) * (1 - Math.pow(1 - progress, 3)));
-    node.textContent = value;
-    if (progress < 1) requestAnimationFrame(tick);
+
+  function frame(now) {
+    const progress = Math.min((now - started) / duration, 1);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    node.textContent = String(Math.round(from + (target - from) * eased));
+    if (progress < 1) requestAnimationFrame(frame);
   }
-  requestAnimationFrame(tick);
+  requestAnimationFrame(frame);
+
+  const degrees = target * 3.6;
+  $("#scoreRing").style.background =
+    `conic-gradient(${target >= 75 ? "#56c59c" : target >= 55 ? "#5d82ef" : "#e5a85c"} ${degrees}deg, #263650 ${degrees}deg)`;
 }
 
-function renderComponents(scores) {
-  const labels = [
-    ["CPU","cpu","cpu.svg"],["GPU","gpu","gpu.svg"],
-    ["RAM","ram","ram.svg"],["Storage","storage","ssd.svg"]
-  ];
-  $("#componentBars").innerHTML = labels.map(([name,key,icon]) => `
-    <div class="component-row">
-      <img src="assets/${icon}" alt="">
-      <div><label><span>${name}</span><span>${scores[key].toFixed(0)}%</span></label><div class="bar"><i data-score="${scores[key]}"></i></div></div>
-      <strong>${scores[key].toFixed(0)}</strong>
-    </div>`).join("");
-  requestAnimationFrame(() => document.querySelectorAll(".component-row .bar i").forEach((bar) =>
-    bar.style.width = bar.dataset.score + "%"
-  ));
-
-  if (window.Chart) {
-    $("#componentChart").style.display = "block";
-    $("#componentBars").style.display = "none";
-    if (chartInstance) chartInstance.destroy();
-    chartInstance = new Chart($("#componentChart"), {
-      type:"bar",
-      data:{
-        labels:["CPU","GPU","RAM","Storage"],
-        datasets:[{data:[scores.cpu,scores.gpu,scores.ram,scores.storage],
-          backgroundColor:["#517ee5","#58b7b7","#74b88a","#efb06a"],borderRadius:6,maxBarThickness:42}]
+function renderComponentChart(scores) {
+  if (!window.Chart) return;
+  if (componentChart) componentChart.destroy();
+  componentChart = new Chart($("#componentChart"), {
+    type: "bar",
+    data: {
+      labels: ["CPU", "RAM", "GPU", "Storage"],
+      datasets: [{
+        data: [scores.cpu, scores.ram, scores.gpu, scores.storage],
+        backgroundColor: ["#5d82ef", "#56c59c", "#58c7d9", "#e5a85c"],
+        borderRadius: 7,
+        maxBarThickness: 44
+      }]
+    },
+    options: {
+      indexAxis: "y",
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 850 },
+      scales: {
+        x: { beginAtZero: true, max: 100, grid: { color: "#263650" }, ticks: { color: "#98a8bf" } },
+        y: { grid: { display: false }, ticks: { color: "#edf4ff", font: { weight: "700" } } }
       },
-      options:{
-        indexAxis:"y",responsive:true,maintainAspectRatio:false,animation:{duration:850},
-        scales:{x:{beginAtZero:true,max:100,grid:{color:"#edf1f7"},ticks:{color:"#8e99a9"}},
-                y:{grid:{display:false},ticks:{color:"#59677a",font:{weight:"700"}}}},
-        plugins:{legend:{display:false},tooltip:{callbacks:{label:(ctx)=>`${ctx.raw.toFixed(0)} / 100`}}}
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: (context) => `${context.raw} / 100` } }
       }
-    });
-  } else {
-    $("#componentChart").style.display = "none";
-    $("#componentBars").style.display = "grid";
-  }
+    }
+  });
 }
 
-function renderPayload(payload) {
-  currentPayload = payload;
-  const scores = payload.scores;
-  $("#fitTitle").textContent = payload.profile.replace("_"," / ");
-  $("#fitDescription").textContent = payload.profile_description;
-  $("#fitBadge").textContent = scores.overall >= 75 ? "Excellent" : scores.overall >= 55 ? "Good" : "Needs upgrade";
-  $("#fitLabel").textContent = scores.overall >= 75 ? "Strong profile" : scores.overall >= 55 ? "Balanced setup" : "Upgrade recommended";
-
-  const degrees = scores.overall * 3.6;
-  $("#fitDonut").style.background = `conic-gradient(#3d73ea ${degrees}deg,#edf1f7 ${degrees}deg)`;
-  animateNumber($("#overallScore"), scores.overall);
-
-  renderComponents(scores);
-
-  const bottleGrid = $("#bottleneckGrid");
-  if (!payload.bottlenecks.length) {
-    bottleGrid.innerHTML = `<article class="bottleneck-card low"><img src="assets/warning.svg" alt=""><div><h3>No major mismatch found</h3><p>Your main components are reasonably balanced.</p></div></article>`;
-  } else {
-    bottleGrid.innerHTML = payload.bottlenecks.map((item, i) =>
-      `<article class="bottleneck-card ${escapeHtml(item.severity)}" style="animation-delay:${i * 70}ms">
-        <img src="assets/warning.svg" alt=""><div><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(item.detail)}</p></div>
-      </article>`).join("");
+function rawRecord(record) {
+  const raw = record.raw_json;
+  if (raw && typeof raw === "object") return raw;
+  if (typeof raw === "string") {
+    try { return JSON.parse(raw); } catch (_) { return {}; }
   }
-
-  $("#upgradeGrid").innerHTML = payload.upgrades.map((tier,i) =>
-    `<article class="upgrade-card ${i === 1 ? "featured" : ""}" style="animation-delay:${i * 80}ms">
-      <h3>${escapeHtml(tier.name)}</h3>
-      <strong>रू ${Number(tier.budget_npr).toLocaleString("en-IN")}</strong>
-      <small>${escapeHtml(tier.label)} · budget target</small>
-      <a href="${escapeHtml(tier.affiliate_url)}" target="_blank" rel="noopener noreferrer"
-         title="${escapeHtml(tier.affiliate_disclaimer)}">View prototype options</a>
-    </article>`).join("");
+  return {};
 }
 
-async function rescan() {
-  const button = $("#rescanBtn");
+function renderScan(record) {
+  const raw = rawRecord(record);
+  const scores = raw.scores || { cpu: 0, ram: 0, gpu: 0, storage: 0 };
+
+  $("#scoreTitle").textContent = `${record.profile} profile`;
+  animateScore(record.score);
+  $("#healthBadge").textContent =
+    record.score >= 75 ? "Excellent" : record.score >= 55 ? "Balanced" : "Upgrade";
+  $("#pcName").textContent = record.pc_name || "This PC";
+  $("#osVersion").textContent = record.os_version || raw.os_version || "Windows";
+
+  $("#cpuValue").textContent = record.cpu_model || "Unknown CPU";
+  $("#cpuCores").textContent =
+    `${record.cpu_cores || raw.cpu_cores || 0} cores · ${raw.cpu_threads || 0} threads`;
+  $("#gpuValue").textContent = record.gpu_model || "Unknown GPU";
+  $("#gpuVram").textContent =
+    raw.gpu_vram_gb ? `${Number(raw.gpu_vram_gb).toFixed(1)} GB VRAM` : "VRAM unavailable";
+  $("#ramValue").textContent =
+    `${Number(record.ram_gb || raw.ram_gb || 0).toFixed(1)} GB`;
+  $("#ramAvailable").textContent =
+    raw.ram_available_gb ? `${Number(raw.ram_available_gb).toFixed(1)} GB available` : "Available memory";
+  $("#diskValue").textContent =
+    `${Number(record.disk_total_gb || raw.disk_total_gb || 0).toFixed(0)} GB total`;
+  $("#diskFree").textContent =
+    `${Number(record.disk_free_gb || raw.disk_free_gb || 0).toFixed(0)} GB free`;
+
+  renderComponentChart(scores);
+}
+
+async function runScan() {
+  const button = $("#scanButton");
   button.disabled = true;
   button.classList.add("loading");
   try {
-    const payload = await api("/api/scan", {
-      method:"POST",
-      headers:{ "Content-Type":"application/json" },
-      body:JSON.stringify({profile:currentProfile})
+    const record = await api("/api/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ profile: selectedProfile })
     });
-    renderPayload(payload);
-    toast(payload.admin ? "Hardware scan complete" : "Scan complete · admin mode not detected");
+    renderScan(record);
+    await loadLeaderboard();
+    showToast("Hardware scan complete");
   } catch (error) {
-    toast(error.message);
+    showToast(error.message);
   } finally {
     button.disabled = false;
     button.classList.remove("loading");
@@ -140,62 +134,103 @@ async function rescan() {
 
 async function loadLeaderboard() {
   try {
-    const data = await api(`/api/leaderboard?profile=${encodeURIComponent(currentProfile)}`);
-    $("#leaderboardCount").textContent = `${data.entries.length} PC${data.entries.length === 1 ? "" : "s"}`;
-    $("#leaderboardBody").innerHTML = data.entries.length ? data.entries.map((row) => `
-      <tr>
-        <td><span class="rank">#${row.rank}</span></td>
-        <td><strong>${escapeHtml(row.pc_name)}</strong></td>
-        <td>${escapeHtml(row.cpu_name)}</td><td>${escapeHtml(row.gpu_name)}</td>
-        <td>${escapeHtml(row.ram_summary)}</td><td>${escapeHtml(row.storage_summary)}</td>
-        <td><strong>${Number(row.overall_score).toFixed(1)}</strong></td>
-        <td><button class="history-btn" data-uuid="${escapeHtml(row.hardware_uuid)}">View</button></td>
-      </tr>`).join("") :
-      `<tr><td colspan="8" style="text-align:center;color:#738096;padding:30px">No PCs scanned for this profile yet.</td></tr>`;
+    const entries = await api(
+      `/api/leaderboard?profile=${encodeURIComponent(selectedProfile)}`
+    );
+    const body = $("#leaderboardBody");
+    if (!entries.length) {
+      body.innerHTML =
+        '<tr><td colspan="8" class="empty-row">No scans saved for this profile.</td></tr>';
+      return;
+    }
+    body.innerHTML = entries.map((record, index) => `
+      <tr data-id="${record.id}">
+        <td><span class="rank">#${index + 1}</span></td>
+        <td><strong>${escapeHtml(record.pc_name)}</strong></td>
+        <td>${escapeHtml(record.profile)}</td>
+        <td>${escapeHtml(record.cpu_model)}</td>
+        <td>${escapeHtml(record.gpu_model)}</td>
+        <td>${Number(record.ram_gb).toFixed(1)} GB</td>
+        <td><span class="score-cell">${record.score}</span></td>
+        <td>${escapeHtml(record.created_at)}</td>
+      </tr>
+    `).join("");
   } catch (error) {
-    $("#leaderboardBody").innerHTML = `<tr><td colspan="8">${escapeHtml(error.message)}</td></tr>`;
+    showToast(error.message);
   }
 }
 
-async function openHistory(uuid) {
-  const drawer = $("#historyDrawer");
-  drawer.classList.add("open");
-  drawer.setAttribute("aria-hidden","false");
-  $("#historyContent").innerHTML = "<p>Loading history...</p>";
+async function openScanModal(id) {
+  const modal = $("#historyModal");
+  modal.classList.add("open");
+  modal.setAttribute("aria-hidden", "false");
+  $("#historyContent").innerHTML = "<p>Loading scan record...</p>";
+
   try {
-    const data = await api(`/api/history?uuid=${encodeURIComponent(uuid)}&profile=${encodeURIComponent(currentProfile)}`);
-    $("#historyContent").innerHTML = data.entries.length ? data.entries.map((item) =>
-      `<article class="history-item"><strong>Revision ${item.revision} · ${Number(item.overall_score).toFixed(1)} score</strong>
-       <small>${escapeHtml(item.recorded_at)}</small><p>${escapeHtml(item.cpu_name)}<br>${escapeHtml(item.gpu_name)}<br>${escapeHtml(item.ram_summary)} · ${escapeHtml(item.storage_summary)}</p>
-       </article>`).join("") :
-      "<p>No archived revisions yet. A revision is added when hardware changes.</p>";
+    const record = await api(`/api/scan/${encodeURIComponent(id)}`);
+    const history = await api("/api/history");
+    const related = history
+      .filter((item) => item.pc_name === record.pc_name && item.profile === record.profile)
+      .slice(0, 5);
+    const raw = rawRecord(record);
+    $("#historyTitle").textContent = `${record.pc_name} — scan #${record.id}`;
+    $("#historyContent").innerHTML = `
+      <div class="record-grid">
+        <div class="record-item"><small>Profile</small><strong>${escapeHtml(record.profile)}</strong></div>
+        <div class="record-item"><small>Score</small><strong>${record.score} / 100</strong></div>
+        <div class="record-item"><small>CPU</small><strong>${escapeHtml(record.cpu_model)}</strong></div>
+        <div class="record-item"><small>Cores</small><strong>${record.cpu_cores}</strong></div>
+        <div class="record-item"><small>GPU</small><strong>${escapeHtml(record.gpu_model)}</strong></div>
+        <div class="record-item"><small>RAM</small><strong>${Number(record.ram_gb).toFixed(1)} GB</strong></div>
+        <div class="record-item"><small>System drive</small><strong>${Number(record.disk_free_gb).toFixed(0)} GB free</strong></div>
+        <div class="record-item"><small>OS</small><strong>${escapeHtml(record.os_version || raw.os_version)}</strong></div>
+      </div>
+      <div class="history-list">
+        <div class="history-item">
+          <strong>Component breakdown</strong>
+          <small>CPU ${raw.scores?.cpu ?? 0} · RAM ${raw.scores?.ram ?? 0} · GPU ${raw.scores?.gpu ?? 0} · Storage ${raw.scores?.storage ?? 0}</small>
+        </div>
+        ${related.map((item) => `
+          <div class="history-item" data-history-id="${item.id}">
+            <strong>Score ${item.score} / 100</strong>
+            <small>${escapeHtml(item.created_at)} · Scan #${item.id}</small>
+          </div>
+        `).join("")}
+      </div>
+    `;
   } catch (error) {
     $("#historyContent").innerHTML = `<p>${escapeHtml(error.message)}</p>`;
   }
 }
 
-document.querySelectorAll(".nav-item").forEach((button) => button.addEventListener("click", () => {
-  document.querySelectorAll(".nav-item").forEach((item) => item.classList.remove("active"));
-  button.classList.add("active");
-  const view = button.dataset.view;
-  $("#overviewView").classList.toggle("hidden", view !== "overview");
-  $("#leaderboardView").classList.toggle("hidden", view !== "leaderboard");
-  if (view === "leaderboard") loadLeaderboard();
-}));
-
-$("#profileSelect").addEventListener("change",(event) => {
-  currentProfile = event.target.value;
-  $("#fitTitle").textContent = currentProfile.replace("_"," / ");
-  if (!$("#leaderboardView").classList.contains("hidden")) loadLeaderboard();
+$("#profileSelect").addEventListener("change", (event) => {
+  selectedProfile = event.target.value;
+  loadLeaderboard();
 });
-$("#rescanBtn").addEventListener("click", rescan);
-$("#closeDrawer").addEventListener("click", () => {
-  $("#historyDrawer").classList.remove("open");
-  $("#historyDrawer").setAttribute("aria-hidden","true");
-});
-$("#leaderboardBody").addEventListener("click",(event) => {
-  const button = event.target.closest(".history-btn");
-  if (button) openHistory(button.dataset.uuid);
+$("#scanButton").addEventListener("click", runScan);
+$("#refreshLeaderboard").addEventListener("click", loadLeaderboard);
+$("#leaderboardBody").addEventListener("click", (event) => {
+  const row = event.target.closest("tr[data-id]");
+  if (row) openScanModal(row.dataset.id);
 });
 
-checkHealth();
+function closeModal() {
+  $("#historyModal").classList.remove("open");
+  $("#historyModal").setAttribute("aria-hidden", "true");
+}
+$("#closeModal").addEventListener("click", closeModal);
+$(".modal-backdrop").addEventListener("click", closeModal);
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeModal();
+});
+
+async function initialize() {
+  try {
+    await api("/api/health");
+  } catch (error) {
+    showToast(error.message);
+  }
+  await loadLeaderboard();
+}
+
+initialize();

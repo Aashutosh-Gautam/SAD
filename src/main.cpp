@@ -1,130 +1,166 @@
-#define WIN32_LEAN_AND_MEAN
-#include "hw_detect.hpp"
-#include "scoring.hpp"
-#include "db.hpp"
 #include "httplib.h"
 #include "nlohmann/json.hpp"
+#include "db.hpp"
+#include "scanner.hpp"
+#include "scorer.hpp"
+
 #include <windows.h>
 #include <shellapi.h>
-#include <fstream>
+
+#include <chrono>
+#include <filesystem>
 #include <iostream>
-#include <sstream>
+#include <set>
 #include <string>
-#include <vector>
+#include <thread>
+
+namespace fs = std::filesystem;
 
 namespace {
-bool isElevated() {
-    BOOL elevated = FALSE;
-    HANDLE token = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
-    TOKEN_ELEVATION elevation{};
-    DWORD size = 0;
-    if (GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size))
-        elevated = elevation.TokenIsElevated;
-    CloseHandle(token);
-    return elevated == TRUE;
+fs::path executableDirectory() {
+    char modulePath[MAX_PATH] = {};
+    DWORD length = GetModuleFileNameA(nullptr, modulePath, MAX_PATH);
+    if (length == 0 || length == MAX_PATH) return fs::current_path();
+    fs::path executable(modulePath);
+    return executable.parent_path().lexically_normal();
 }
 
 bool validProfile(const std::string& profile) {
-    return profile == "office_student" || profile == "gaming" ||
-           profile == "creator" || profile == "balanced";
+    static const std::set<std::string> profiles{
+        "Gaming", "Creator", "Office / Student", "Balanced"
+    };
+    return profiles.find(profile) != profiles.end();
 }
 
-nlohmann::json readScoresFile(const std::string& path) {
-    std::ifstream file(path);
-    if (!file) return nlohmann::json::object();
-    try { nlohmann::json j; file >> j; return j; } catch (...) { return nlohmann::json::object(); }
+void openBrowser() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    ShellExecuteA(nullptr, "open", "http://127.0.0.1:8765/",
+                  nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void setJsonResponse(httplib::Response& response, const nlohmann::json& body,
+                     int status = 200) {
+    response.status = status;
+    response.set_content(body.dump(), "application/json");
 }
 }
 
 int main() {
-    bool admin = isElevated();
-    if (!admin) std::cerr << "[Warning] Administrator privileges are required for complete hardware detection.\n";
-
     try {
-        Database db("hardware_profiler.db");
-        nlohmann::json scores = loadScores();
-        std::string scoreSource = scores.value("source", "fallback");
+        fs::path root = executableDirectory();
+        fs::path webDir = root / "web";
+        fs::path dataDir = root / "data";
+        fs::create_directories(dataDir);
 
-        httplib::Server server;
-        server.set_payload_max_length(1024 * 1024);
-
-        server.set_logger([](const httplib::Request& req, const httplib::Response& res) {
-            std::cout << req.method << " " << req.path << " " << res.status << "\n";
-        });
-
-        server.Get("/api/health", [admin, &scoreSource](const httplib::Request&, httplib::Response& res) {
-            nlohmann::json body = {{"status","ok"},{"admin",admin},{"score_source",scoreSource}};
-            res.set_content(body.dump(), "application/json");
-        });
-
-        server.Get("/api/scores", [&scores](const httplib::Request& req, httplib::Response& res) {
-            std::string profile = req.has_param("profile") ? req.get_param_value("profile") : "balanced";
-            if (!validProfile(profile)) {
-                res.status = 400;
-                res.set_content(nlohmann::json({{"error","invalid profile"}}).dump(), "application/json");
-                return;
-            }
-            nlohmann::json response = scores;
-            response["active_profile"] = profile;
-            res.set_content(response.dump(), "application/json");
-        });
-
-        server.Post("/api/scan", [&db, &scores](const httplib::Request& req, httplib::Response& res) {
-            nlohmann::json input;
-            try { input = nlohmann::json::parse(req.body); } catch (...) {
-                res.status = 400;
-                res.set_content(nlohmann::json({{"error","Invalid JSON"}}).dump(), "application/json");
-                return;
-            }
-            std::string profile = input.value("profile", "balanced");
-            if (!validProfile(profile)) {
-                res.status = 400;
-                res.set_content(nlohmann::json({{"error","Invalid profile"}}).dump(), "application/json");
-                return;
-            }
-            HardwareProfile hardware = detectHardware();
-            ScoreResult result = calculateScores(hardware, profile, scores);
-            db.upsert(hardware, profile, result);
-            nlohmann::json payload = evaluateProfile(hardware, result, profile, scores);
-            payload["score_source"] = scores.value("source", "fallback");
-            payload["admin"] = isElevated();
-            res.set_content(payload.dump(), "application/json");
-        });
-
-        server.Get("/api/leaderboard", [&db](const httplib::Request& req, httplib::Response& res) {
-            std::string profile = req.has_param("profile") ? req.get_param_value("profile") : "balanced";
-            if (!validProfile(profile)) {
-                res.status = 400;
-                res.set_content(nlohmann::json({{"error","invalid profile"}}).dump(), "application/json");
-                return;
-            }
-            nlohmann::json body = {{"profile",profile},{"entries",db.leaderboard(profile)}};
-            res.set_content(body.dump(), "application/json");
-        });
-
-        server.Get("/api/history", [&db](const httplib::Request& req, httplib::Response& res) {
-            std::string uuid = req.has_param("uuid") ? req.get_param_value("uuid") : "";
-            std::string profile = req.has_param("profile") ? req.get_param_value("profile") : "balanced";
-            if (uuid.empty() || uuid.size() > 128 || !validProfile(profile)) {
-                res.status = 400;
-                res.set_content(nlohmann::json({{"error","invalid uuid or profile"}}).dump(), "application/json");
-                return;
-            }
-            nlohmann::json body = {{"hardware_uuid",uuid},{"profile",profile},{"entries",db.history(uuid, profile)}};
-            res.set_content(body.dump(), "application/json");
-        });
-
-        server.set_mount_point("/", "./web");
-        if (!server.bind_to_port("127.0.0.1", 8765)) {
-            std::cerr << "Failed to bind localhost port 8765\n";
+        if (!fs::exists(webDir)) {
+            std::cerr << "Dashboard assets not found at " << webDir.string() << "\n";
             return 1;
         }
 
-        std::cout << "PC Hardware Profiler running at http://127.0.0.1:8765\n";
+        Database database((dataDir / "profiler.db").string());
+
+        httplib::Server server;
+        server.set_payload_max_length(1024 * 1024);
+        server.set_tcp_nodelay(true);
+
+        server.Get("/api/health", [](const httplib::Request&, httplib::Response& response) {
+            setJsonResponse(response, {{"status", "ok"}});
+        });
+
+        server.Post("/api/scan", [&database](const httplib::Request& request,
+                                             httplib::Response& response) {
+            nlohmann::json body;
+            try {
+                body = nlohmann::json::parse(request.body);
+            } catch (const nlohmann::json::parse_error&) {
+                setJsonResponse(response, {{"error", "Invalid JSON"}}, 400);
+                return;
+            }
+
+            std::string profile = body.value("profile", "");
+            if (!validProfile(profile)) {
+                setJsonResponse(response,
+                    {{"error", "Profile must be Gaming, Creator, Office / Student, or Balanced"}},
+                    400);
+                return;
+            }
+
+            try {
+                ScanHardware hardware = scanHardware();
+                ScoreBreakdown breakdown = calculateScore(hardware, profile);
+                nlohmann::json raw = hardwareToJson(hardware, profile, breakdown);
+                SavedScan saved = database.insertScan(profile, breakdown.score, hardware, raw);
+                nlohmann::json record = database.fetchScan(saved.id);
+                if (record.is_null() || record.empty()) {
+                    setJsonResponse(response, raw);
+                } else {
+                    setJsonResponse(response, record);
+                }
+            } catch (const std::exception& error) {
+                setJsonResponse(response, {{"error", error.what()}}, 500);
+            }
+        });
+
+        server.Get("/api/history", [&database](const httplib::Request&,
+                                               httplib::Response& response) {
+            try {
+                setJsonResponse(response, database.fetchHistory());
+            } catch (const std::exception& error) {
+                setJsonResponse(response, {{"error", error.what()}}, 500);
+            }
+        });
+
+        server.Get("/api/leaderboard", [&database](const httplib::Request& request,
+                                                   httplib::Response& response) {
+            std::string profile = request.has_param("profile")
+                ? request.get_param_value("profile")
+                : "";
+            if (!profile.empty() && !validProfile(profile)) {
+                setJsonResponse(response,
+                    {{"error", "Profile must be Gaming, Creator, Office / Student, or Balanced"}},
+                    400);
+                return;
+            }
+            try {
+                setJsonResponse(response, database.fetchLeaderboard(profile));
+            } catch (const std::exception& error) {
+                setJsonResponse(response, {{"error", error.what()}}, 500);
+            }
+        });
+
+        server.Get(R"(/api/scan/(\d+))", [&database](const httplib::Request& request,
+                                                     httplib::Response& response) {
+            if (request.matches.size() < 2) {
+                setJsonResponse(response, {{"error", "Invalid scan id"}}, 400);
+                return;
+            }
+            try {
+                int id = std::stoi(request.matches[1].str());
+                nlohmann::json record = database.fetchScan(id);
+                if (record.empty()) {
+                    setJsonResponse(response, {{"error", "Scan not found"}}, 404);
+                } else {
+                    setJsonResponse(response, record);
+                }
+            } catch (...) {
+                setJsonResponse(response, {{"error", "Invalid scan id"}}, 400);
+            }
+        });
+
+        server.set_mount_point("/", webDir.string());
+
+        if (!server.bind_to_port("127.0.0.1", 8765)) {
+            std::cerr << "Could not bind HTTP server to 127.0.0.1:8765\n";
+            return 1;
+        }
+
+        std::thread browser(openBrowser);
+        browser.detach();
+
+        std::cout << "SAD is running at http://127.0.0.1:8765\n";
         server.listen_after_bind();
     } catch (const std::exception& error) {
-        std::cerr << "Fatal: " << error.what() << "\n";
+        std::cerr << "Fatal error: " << error.what() << "\n";
         return 1;
     }
     return 0;
